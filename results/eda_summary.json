@@ -1,0 +1,82 @@
+{
+  "raw_shape": [
+    2484,
+    6
+  ],
+  "usable_shape": [
+    2483,
+    7
+  ],
+  "columns": [
+    "ID",
+    "Resume_str",
+    "Resume_html",
+    "Category",
+    "Cleaned_Text",
+    "Processed_Text"
+  ],
+  "data_types": {
+    "ID": "int64",
+    "Resume_str": "object",
+    "Resume_html": "object",
+    "Category": "object",
+    "Cleaned_Text": "object",
+    "Processed_Text": "object"
+  },
+  "missing_values": {
+    "ID": 0,
+    "Resume_str": 0,
+    "Resume_html": 0,
+    "Category": 0,
+    "Cleaned_Text": 1,
+    "Processed_Text": 1
+  },
+  "duplicate_ids": 0,
+  "number_of_categories": 24,
+  "category_counts": {
+    "INFORMATION-TECHNOLOGY": 120,
+    "BUSINESS-DEVELOPMENT": 119,
+    "ADVOCATE": 118,
+    "CHEF": 118,
+    "ENGINEERING": 118,
+    "ACCOUNTANT": 118,
+    "FINANCE": 118,
+    "FITNESS": 117,
+    "AVIATION": 117,
+    "SALES": 116,
+    "BANKING": 115,
+    "HEALTHCARE": 115,
+    "CONSULTANT": 115,
+    "CONSTRUCTION": 112,
+    "PUBLIC-RELATIONS": 111,
+    "HR": 110,
+    "DESIGNER": 107,
+    "ARTS": 103,
+    "TEACHER": 102,
+    "APPAREL": 97,
+    "DIGITAL-MEDIA": 96,
+    "AGRICULTURE": 63,
+    "AUTOMOBILE": 36,
+    "BPO": 22
+  },
+  "resume_word_length": {
+    "count": 2484.0,
+    "mean": 811.33,
+    "std": 371.01,
+    "min": 0.0,
+    "25%": 651.0,
+    "50%": 757.0,
+    "75%": 933.0,
+    "max": 5190.0
+  },
+  "processed_word_length": {
+    "count": 2484.0,
+    "mean": 615.66,
+    "std": 272.93,
+    "min": 0.0,
+    "25%": 500.0,
+    "50%": 576.0,
+    "75%": 708.25,
+    "max": 3620.0
+  }
+}

@@ -1,87 +1,95 @@
-import os
-import joblib
+"""Transparent candidate-ranking support for the final Streamlit application."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
 import pandas as pd
 
-from sklearn.metrics.pairwise import cosine_similarity
+from src.data_utils import simple_clean_text
+from src.inference import predict_gru, predict_svm
+
+SKILLS = [
+    "python", "java", "javascript", "typescript", "c++", "c#", "sql", "r",
+    "html", "css", "react", "angular", "vue", "node.js", "django", "flask",
+    "fastapi", "spring", "git", "github", "docker", "kubernetes", "aws",
+    "azure", "gcp", "linux", "pandas", "numpy", "scikit-learn", "tensorflow",
+    "pytorch", "machine learning", "deep learning", "nlp", "data analysis",
+    "data visualization", "power bi", "tableau", "excel", "spark", "hadoop",
+    "mongodb", "postgresql", "mysql", "firebase", "rest api", "agile",
+    "communication", "leadership", "teamwork", "project management",
+    "accounting", "finance", "sales", "marketing", "recruitment", "teaching",
+]
 
 
-BASE_DIR = os.path.dirname(
-    os.path.dirname(os.path.abspath(__file__))
-)
-
-MODEL_PATH = os.path.join(
-    BASE_DIR, "models", "logistic_model.pkl"
-)
-
-VECTORIZER_PATH = os.path.join(
-    BASE_DIR, "models", "tfidf.pkl"
-)
-
-ENCODER_PATH = os.path.join(
-    BASE_DIR, "models", "label_encoder.pkl"
-)
+def extract_skills(text: str) -> list[str]:
+    cleaned = f" {simple_clean_text(text)} "
+    return sorted({skill for skill in SKILLS if f" {skill} " in cleaned})
 
 
-# Load trained machine learning components
-model = joblib.load(MODEL_PATH)
-vectorizer = joblib.load(VECTORIZER_PATH)
-encoder = joblib.load(ENCODER_PATH)
+def job_skills(job_description: str) -> list[str]:
+    return extract_skills(job_description)
 
 
-def rank_candidates(job_description, resume_dataframe):
+def rank_candidates(
+    candidates: list[dict],
+    job_description: str,
+    target_category: str | None = None,
+    model_name: str = "SVM",
+    top_k: int = 10,
+) -> pd.DataFrame:
+    """Rank candidates using explainable signals, not model confidence alone.
 
+    Score = 55% category relevance + 35% job-skill coverage + 10% confidence.
+    This is a demonstration shortlist score, not a claim of candidate quality.
     """
-    Rank multiple resumes against a job description.
+    required_skills = set(job_skills(job_description))
+    rows = []
+    prediction_function = predict_gru if model_name.upper() == "GRU" else predict_svm
 
-    Parameters:
-        job_description: text describing the job
-        resume_dataframe: dataframe containing resumes
+    for candidate in candidates:
+        prediction = prediction_function(candidate["text"])
+        found_skills = set(extract_skills(candidate["text"]))
+        matched = sorted(required_skills.intersection(found_skills))
+        skill_coverage = len(matched) / len(required_skills) if required_skills else 0.0
+        category_relevance = (
+            1.0
+            if target_category
+            and prediction["predicted_category"].upper() == target_category.upper()
+            else 0.0
+        )
+        if not target_category:
+            category_relevance = prediction["confidence"]
 
-    Returns:
-        Top 10 ranked candidates
-    """
+        score = 100 * (
+            0.55 * category_relevance
+            + 0.35 * skill_coverage
+            + 0.10 * prediction["confidence"]
+        )
+        rows.append(
+            {
+                "Candidate": candidate.get("name", Path(candidate.get("filename", "Resume")).stem),
+                "File": candidate.get("filename", ""),
+                "Predicted Category": prediction["predicted_category"],
+                "Model Confidence": round(100 * prediction["confidence"], 2),
+                "Matched Skills": ", ".join(matched) if matched else "None found",
+                "Skill Coverage": round(100 * skill_coverage, 2),
+                "Shortlist Score": round(score, 2),
+            }
+        )
 
-    texts = resume_dataframe["Resume_str"].fillna("").astype(str).tolist()
-
-    documents = [job_description] + texts
-
-    vectors = vectorizer.transform(documents)
-
-    job_vector = vectors[0]
-    resume_vectors = vectors[1:]
-
-    similarities = cosine_similarity(
-        job_vector,
-        resume_vectors
-    )[0]
-
-    results = []
-
-    for i, score in enumerate(similarities):
-
-        prediction = model.predict(
-            resume_vectors[i]
-        )[0]
-
-        category = encoder.inverse_transform(
-            [prediction]
-        )[0]
-
-        results.append({
-            "Candidate": i + 1,
-            "Category": category,
-            "Matching Score": round(score * 100, 2),
-            "Resume": texts[i]
-        })
-
-    results.sort(
-        key=lambda x: x["Matching Score"],
-        reverse=True
+    if not rows:
+        return pd.DataFrame()
+    return (
+        pd.DataFrame(rows)
+        .sort_values("Shortlist Score", ascending=False)
+        .head(top_k)
+        .reset_index(drop=True)
+        .assign(Rank=lambda frame: range(1, len(frame) + 1))[
+            [
+                "Rank", "Candidate", "File", "Predicted Category",
+                "Model Confidence", "Matched Skills", "Skill Coverage", "Shortlist Score",
+            ]
+        ]
     )
 
-    return results[:10]
-
-
-if __name__ == "__main__":
-
-    print("Candidate Ranking Module Loaded Successfully.")

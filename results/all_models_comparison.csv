@@ -1,0 +1,7 @@
+Model,Accuracy,Precision,Recall,F1,Status
+Logistic Regression,,,,,Waiting for team result
+SVM,0.7002012072434608,0.7028933489216352,0.7002012072434608,0.690479580580202,Completed
+Random Forest,,,,,Waiting for team result
+LSTM,,,,,Waiting for team result
+GRU,0.6639839034205232,0.6515741195900874,0.6639839034205232,0.6506934755518649,Completed
+BERT,,,,,Waiting for team result

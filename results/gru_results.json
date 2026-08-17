@@ -1,0 +1,35 @@
+{
+  "model": "Bidirectional GRU",
+  "dataset_rows": 2483,
+  "training_rows": 1787,
+  "validation_rows": 199,
+  "testing_rows": 497,
+  "number_of_categories": 24,
+  "vocabulary_size": 17860,
+  "random_state": 42,
+  "accuracy": 0.6639839034205232,
+  "precision_weighted": 0.6515741195900874,
+  "recall_weighted": 0.6639839034205232,
+  "f1_weighted": 0.6506934755518649,
+  "precision_macro": 0.5944115209733059,
+  "recall_macro": 0.605914708067168,
+  "f1_macro": 0.5937646439872876,
+  "best_validation_accuracy": 0.6884422110552764,
+  "epochs_completed": 7,
+  "training_seconds": 128.3700714111328,
+  "device": "cpu",
+  "hyperparameters": {
+    "max_length": 256,
+    "embedding_dimension": 96,
+    "hidden_dimension": 128,
+    "bidirectional": true,
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "maximum_epochs": 8,
+    "early_stopping_patience": 2
+  },
+  "software": {
+    "python": "3.12.13",
+    "pytorch": "2.13.0+cu130"
+  }
+}

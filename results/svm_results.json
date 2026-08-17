@@ -1,0 +1,31 @@
+{
+  "model": "TF-IDF + Calibrated Linear SVM",
+  "dataset_rows": 2483,
+  "training_rows": 1986,
+  "testing_rows": 497,
+  "number_of_categories": 24,
+  "random_state": 42,
+  "test_size": 0.2,
+  "accuracy": 0.7002012072434608,
+  "precision_weighted": 0.7028933489216352,
+  "recall_weighted": 0.7002012072434608,
+  "f1_weighted": 0.690479580580202,
+  "precision_macro": 0.6881144847027284,
+  "recall_macro": 0.6579782710932597,
+  "f1_macro": 0.6568430642897514,
+  "training_seconds": 3.6364476680755615,
+  "hyperparameters": {
+    "tfidf_max_features": 30000,
+    "tfidf_ngram_range": [
+      1,
+      2
+    ],
+    "svm_C": 1.0,
+    "class_weight": "balanced",
+    "calibration": "sigmoid, 3-fold"
+  },
+  "software": {
+    "python": "3.12.13",
+    "scikit_learn": "1.8.0"
+  }
+}
