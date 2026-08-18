@@ -1,728 +1,208 @@
-import os
-import sys
-import tempfile
+"""Streamlit candidate-ranking application. Run: streamlit run src/app.py"""
+
+from __future__ import annotations
+
+import io
+import re
 from pathlib import Path
 
+import joblib
+import pandas as pd
 import streamlit as st
+from docx import Document
+from pypdf import PdfReader
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+
+ROOT = Path(__file__).resolve().parents[1]
+MODEL_DIR = ROOT / "models"
+
+# Extend this project vocabulary when the team finalizes its skill dictionary.
+SKILLS = {
+    "python", "java", "javascript", "sql", "r", "c++", "c#", "html", "css",
+    "react", "angular", "node.js", "flutter", "django", "flask", "fastapi",
+    "pandas", "numpy", "scikit-learn", "tensorflow", "pytorch", "keras",
+    "machine learning", "deep learning", "nlp", "bert", "data analysis",
+    "data visualization", "power bi", "tableau", "excel", "spark", "hadoop",
+    "aws", "azure", "gcp", "docker", "kubernetes", "git", "github",
+    "mongodb", "mysql", "postgresql", "firebase", "rest api", "linux",
+    "communication", "leadership", "project management", "agile", "scrum",
+}
 
 
-# ============================================================
-# PROJECT PATH
-# ============================================================
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-SRC_DIR = PROJECT_ROOT / "src"
-
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+def clean_text(text: str) -> str:
+    text = re.sub(r"https?://\S+|www\.\S+", " ", text.lower())
+    text = re.sub(r"[^a-z0-9+#.\s-]", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
 
 
-# ============================================================
-# IMPORT RANKING SYSTEM
-# ============================================================
-
-try:
-    from final_ranking import rank_candidates
-except Exception as e:
-    st.error("Could not load the candidate ranking system.")
-    st.exception(e)
-    st.stop()
-
-
-# ============================================================
-# PAGE CONFIGURATION
-# ============================================================
-
-st.set_page_config(
-    page_title="AI Resume Skill Extractor",
-    page_icon="📄",
-    layout="wide"
-)
+def extract_text(uploaded_file) -> str:
+    suffix = Path(uploaded_file.name).suffix.lower()
+    raw = uploaded_file.getvalue()
+    if suffix == ".pdf":
+        return "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(raw)).pages)
+    if suffix == ".docx":
+        document = Document(io.BytesIO(raw))
+        paragraphs = [paragraph.text for paragraph in document.paragraphs]
+        table_cells = [
+            cell.text
+            for table in document.tables
+            for row in table.rows
+            for cell in row.cells
+        ]
+        return "\n".join(paragraphs + table_cells)
+    if suffix == ".txt":
+        return raw.decode("utf-8", errors="ignore")
+    raise ValueError("Supported resume formats are PDF, DOCX and TXT.")
 
 
-# ============================================================
-# CUSTOM CSS
-# ============================================================
+def extract_skills(text: str) -> list[str]:
+    normalized = f" {clean_text(text)} "
+    found = []
+    for skill in SKILLS:
+        pattern = rf"(?<![a-z0-9]){re.escape(skill)}(?![a-z0-9])"
+        if re.search(pattern, normalized):
+            found.append(skill)
+    return sorted(found)
 
-st.markdown(
-    """
-    <style>
 
-    .main-title {
-        font-size: 38px;
-        font-weight: 700;
-        margin-bottom: 5px;
+@st.cache_resource
+def load_classifier():
+    paths = {
+        "model": MODEL_DIR / "random_forest_model.pkl",
+        "vectorizer": MODEL_DIR / "tfidf_vectorizer.pkl",
+        "encoder": MODEL_DIR / "label_encoder.pkl",
     }
-
-    .subtitle {
-        font-size: 18px;
-        color: #666666;
-        margin-bottom: 25px;
-    }
-
-    .section-title {
-        font-size: 24px;
-        font-weight: 600;
-        margin-top: 20px;
-        margin-bottom: 10px;
-    }
-
-    .result-box {
-        padding: 15px;
-        border-radius: 10px;
-        border: 1px solid #dddddd;
-        margin-bottom: 10px;
-    }
-
-    </style>
-    """,
-    unsafe_allow_html=True
-)
+    missing = [path.name for path in paths.values() if not path.exists()]
+    if missing:
+        raise FileNotFoundError("Train Random Forest first. Missing: " + ", ".join(missing))
+    return tuple(joblib.load(paths[key]) for key in ("model", "vectorizer", "encoder"))
 
 
-# ============================================================
-# HEADER
-# ============================================================
-
-st.markdown(
-    '<div class="main-title">📄 AI-Powered Resume Skill Extractor</div>',
-    unsafe_allow_html=True
-)
-
-st.markdown(
-    '<div class="subtitle">'
-    'NLP and Machine Learning based Candidate Ranking System'
-    '</div>',
-    unsafe_allow_html=True
-)
-
-
-st.info(
-    """
-    Upload a job description and multiple candidate resumes.
-    The system extracts relevant information, compares candidates
-    with the job requirements, calculates matching scores, and
-    ranks the candidates.
-    """
-)
-
-
-# ============================================================
-# SIDEBAR
-# ============================================================
-
-with st.sidebar:
-
-    st.header("⚙️ System Information")
-
-    st.write("**NLP:** Text preprocessing")
-
-    st.write("**Feature Extraction:** TF-IDF")
-
-    st.write("**ML Model:** Logistic Regression")
-
-    st.write("**DL Model:** LSTM")
-
-    st.write("**Ranking:** Skill + similarity matching")
-
-    st.divider()
-
-    st.write("### Input Files")
-
-    st.write("Job Description:")
-    st.write("PDF or TXT")
-
-    st.write("Resumes:")
-    st.write("Multiple PDF or TXT files")
-
-
-# ============================================================
-# JOB DESCRIPTION UPLOAD
-# ============================================================
-
-st.markdown(
-    '<div class="section-title">1. Upload Job Description</div>',
-    unsafe_allow_html=True
-)
-
-job_file = st.file_uploader(
-    "Upload a job description",
-    type=["pdf", "txt"],
-    accept_multiple_files=False,
-    key="job_description"
-)
-
-
-# ============================================================
-# RESUME UPLOAD
-# ============================================================
-
-st.markdown(
-    '<div class="section-title">2. Upload Candidate Resumes</div>',
-    unsafe_allow_html=True
-)
-
-resume_files = st.file_uploader(
-    "Upload one or more resumes",
-    type=["pdf", "txt"],
-    accept_multiple_files=True,
-    key="resumes"
-)
-
-
-# ============================================================
-# SHOW SELECTED FILES
-# ============================================================
-
-if job_file is not None:
-
-    st.success(
-        f"Job description selected: {job_file.name}"
-    )
-
-
-if resume_files:
-
-    st.success(
-        f"{len(resume_files)} resume(s) selected."
-    )
-
-    with st.expander("View selected resumes"):
-
-        for resume in resume_files:
-            st.write(f"📄 {resume.name}")
-
-
-# ============================================================
-# TEXT EXTRACTION FUNCTIONS
-# ============================================================
-
-def extract_text_from_txt(file_path):
-    """
-    Read text from a TXT file.
-    """
-
+@st.cache_resource
+def load_bert_classifier():
     try:
-
-        with open(
-            file_path,
-            "r",
-            encoding="utf-8",
-            errors="ignore"
-        ) as file:
-
-            return file.read()
-
-    except Exception:
-
-        return ""
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+    except ImportError as exc:
+        raise RuntimeError("Install torch and transformers before using BERT.") from exc
+    path = MODEL_DIR / "bert_resume_classifier"
+    if not (path / "config.json").exists():
+        raise FileNotFoundError("Train BERT first with: python src/train_bert.py")
+    tokenizer = AutoTokenizer.from_pretrained(path)
+    model = AutoModelForSequenceClassification.from_pretrained(path)
+    model.eval()
+    return model, tokenizer, torch
 
 
-def extract_text_from_pdf(file_path):
-    """
-    Extract text from a PDF file.
+def predict_categories(texts: list[str], classifier_name: str) -> list[str]:
+    if classifier_name == "BERT":
+        model, tokenizer, torch = load_bert_classifier()
+        predictions = []
+        for start in range(0, len(texts), 8):
+            encoded = tokenizer(
+                texts[start : start + 8],
+                truncation=True,
+                padding=True,
+                max_length=128,
+                return_tensors="pt",
+            )
+            with torch.no_grad():
+                ids = model(**encoded).logits.argmax(dim=1).tolist()
+            predictions.extend(model.config.id2label[int(index)] for index in ids)
+        return predictions
+    model, vectorizer, encoder = load_classifier()
+    return encoder.inverse_transform(model.predict(vectorizer.transform(texts))).tolist()
 
-    Uses pypdf if available.
-    """
 
+def rank_candidates(
+    job_description: str, candidates: list[dict], classifier_name: str = "Random Forest"
+) -> pd.DataFrame:
+    """Return the existing required ranking columns without changing their meaning."""
+    jd_clean = clean_text(job_description)
+    if not jd_clean:
+        raise ValueError("The job description does not contain readable text.")
+    if not candidates:
+        raise ValueError("Upload at least one readable resume.")
+    resume_texts = [candidate["cleaned_text"] for candidate in candidates]
+    match_vectorizer = TfidfVectorizer(stop_words="english", ngram_range=(1, 2))
     try:
+        matrix = match_vectorizer.fit_transform([jd_clean] + resume_texts)
+        similarities = cosine_similarity(matrix[0:1], matrix[1:]).flatten() * 100
+    except ValueError as exc:
+        if "empty vocabulary" not in str(exc).lower():
+            raise
+        similarities = [0.0] * len(resume_texts)
+    required_skills = set(extract_skills(jd_clean))
 
-        from pypdf import PdfReader
-
-        reader = PdfReader(file_path)
-
-        text = []
-
-        for page in reader.pages:
-
-            page_text = page.extract_text()
-
-            if page_text:
-                text.append(page_text)
-
-        return "\n".join(text)
-
-    except Exception as e:
-
-        st.warning(
-            f"Could not extract PDF text from "
-            f"{Path(file_path).name}: {e}"
+    categories = predict_categories(resume_texts, classifier_name)
+    rows = []
+    for candidate, category, similarity in zip(candidates, categories, similarities):
+        skills = set(extract_skills(candidate["cleaned_text"]))
+        matched = required_skills.intersection(skills)
+        skill_match = (len(matched) / len(required_skills) * 100) if required_skills else 0.0
+        final_score = 0.60 * float(similarity) + 0.40 * skill_match
+        rows.append(
+            {
+                "Candidate ID": candidate["candidate_id"],
+                "Predicted Category": category,
+                "Similarity Score": round(float(similarity), 2),
+                "Skill Match": round(skill_match, 2),
+                "Final Score": round(final_score, 2),
+                "Matched Skills": ", ".join(sorted(matched)) or "None",
+                "Skills": ", ".join(sorted(skills)) or "None",
+            }
         )
-
-        return ""
-
-
-def extract_uploaded_file_text(uploaded_file, temporary_directory):
-    """
-    Save an uploaded file temporarily and extract its text.
-    """
-
-    file_name = uploaded_file.name
-
-    file_path = Path(temporary_directory) / file_name
-
-    with open(file_path, "wb") as output_file:
-
-        output_file.write(
-            uploaded_file.getbuffer()
-        )
-
-    extension = Path(file_name).suffix.lower()
-
-    if extension == ".txt":
-
-        text = extract_text_from_txt(file_path)
-
-    elif extension == ".pdf":
-
-        text = extract_text_from_pdf(file_path)
-
-    else:
-
-        text = ""
-
-    return file_path, text
+    return pd.DataFrame(rows).sort_values("Final Score", ascending=False).head(10).reset_index(drop=True)
 
 
-# ============================================================
-# ANALYZE BUTTON
-# ============================================================
-
-st.markdown(
-    '<div class="section-title">3. Analyze Candidates</div>',
-    unsafe_allow_html=True
-)
-
-
-analyze_button = st.button(
-    "🚀 Analyze Candidates",
-    type="primary",
-    use_container_width=True
-)
-
-
-# ============================================================
-# MAIN PROCESS
-# ============================================================
-
-if analyze_button:
-
-    # --------------------------------------------------------
-    # VALIDATION
-    # --------------------------------------------------------
-
-    if job_file is None:
-
-        st.error(
-            "Please upload a job description first."
-        )
-
-        st.stop()
-
-
-    if not resume_files:
-
-        st.error(
-            "Please upload at least one resume."
-        )
-
-        st.stop()
-
-
-    # --------------------------------------------------------
-    # TEMPORARY DIRECTORY
-    # --------------------------------------------------------
-
-    temporary_directory = tempfile.mkdtemp(
-        prefix="resume_ranking_"
+def main() -> None:
+    st.set_page_config(page_title="Intelligent Resume Skill Extractor", layout="wide")
+    st.title("Intelligent Resume Skill Extractor")
+    st.write("Upload resumes, compare them with a job description, and display the top 10 candidates.")
+    job_description = st.text_area("Job description", height=180)
+    uploaded_files = st.file_uploader(
+        "Upload resumes", type=["pdf", "docx", "txt"], accept_multiple_files=True
     )
-
-
-    # --------------------------------------------------------
-    # SAVE JOB DESCRIPTION
-    # --------------------------------------------------------
-
-    with st.spinner(
-        "Reading job description..."
-    ):
-
-        job_path, job_description = (
-            extract_uploaded_file_text(
-                job_file,
-                temporary_directory
-            )
-        )
-
-
-    if not job_description.strip():
-
-        st.error(
-            "Could not extract text from the job description."
-        )
-
-        st.stop()
-
-
-    # --------------------------------------------------------
-    # SAVE RESUMES
-    # --------------------------------------------------------
-
-    resume_paths = []
-
-    resume_texts = {}
-
-    with st.spinner(
-        "Reading candidate resumes..."
-    ):
-
-        for resume_file in resume_files:
-
-            resume_path, resume_text = (
-                extract_uploaded_file_text(
-                    resume_file,
-                    temporary_directory
+    classifier_name = st.selectbox("Category classifier", ["Random Forest", "BERT"])
+    if st.button("Rank candidates", type="primary"):
+        if not job_description.strip() or not uploaded_files:
+            st.warning("Enter a job description and upload at least one resume.")
+            return
+        candidates, errors = [], []
+        for index, uploaded in enumerate(uploaded_files, start=1):
+            try:
+                text = extract_text(uploaded)
+                if not text.strip():
+                    raise ValueError("No readable text found")
+                cleaned_text = clean_text(text)
+                if not cleaned_text:
+                    raise ValueError("No usable English text found")
+                candidates.append(
+                    {
+                        "candidate_id": Path(uploaded.name).stem or f"Candidate-{index}",
+                        "cleaned_text": cleaned_text,
+                    }
                 )
-            )
-
-            if resume_text.strip():
-
-                resume_paths.append(
-                    str(resume_path)
-                )
-
-                resume_texts[
-                    str(resume_path)
-                ] = resume_text
-
-
-    # --------------------------------------------------------
-    # CHECK RESUMES
-    # --------------------------------------------------------
-
-    if not resume_paths:
-
-        st.error(
-            "No readable resumes were found."
-        )
-
-        st.stop()
-
-
-    st.write(
-        f"Successfully read {len(resume_paths)} resume(s)."
-    )
-
-
-    # --------------------------------------------------------
-    # SHOW BASIC TEXT INFORMATION
-    # --------------------------------------------------------
-
-    with st.expander(
-        "🔎 View extracted job description"
-    ):
-
-        st.text(
-            job_description[:5000]
-        )
-
-
-    # --------------------------------------------------------
-    # RUN CANDIDATE RANKING
-    # --------------------------------------------------------
-
-    st.markdown(
-        '<div class="section-title">'
-        '4. AI Candidate Ranking'
-        '</div>',
-        unsafe_allow_html=True
-    )
-
-
-    with st.spinner(
-        "Running AI candidate ranking..."
-    ):
-
-        try:
-
-            results = rank_candidates(
-                job_description,
-                resume_paths
-            )
-
-        except Exception as e:
-
-            st.error(
-                "Candidate ranking failed."
-            )
-
-            st.exception(e)
-
-            st.stop()
-
-
-    # ========================================================
-    # HANDLE DATAFRAME RESULT
-    # ========================================================
-
-    if results is None:
-
-        st.warning(
-            "No candidates were returned."
-        )
-
-        st.stop()
-
-
-    # Pandas DataFrame support
-
-    try:
-
-        if results.empty:
-
-            st.warning(
-                "No candidates were returned."
-            )
-
-            st.stop()
-
-    except AttributeError:
-
-        # If ranking returns a list instead of DataFrame
-
-        if len(results) == 0:
-
-            st.warning(
-                "No candidates were returned."
-            )
-
-            st.stop()
-
-
-    # ========================================================
-    # RESULTS
-    # ========================================================
-
-    st.success(
-        f"Successfully ranked {len(results)} candidate(s)."
-    )
-
-
-    st.markdown(
-        '<div class="section-title">'
-        '🏆 Candidate Ranking Results'
-        '</div>',
-        unsafe_allow_html=True
-    )
-
-
-    # --------------------------------------------------------
-    # DATAFRAME DISPLAY
-    # --------------------------------------------------------
-
-    if hasattr(results, "columns"):
-
-        st.dataframe(
-            results,
-            use_container_width=True,
-            hide_index=True
-        )
-
-
-        # ----------------------------------------------------
-        # TOP CANDIDATE CARDS
-        # ----------------------------------------------------
-
-        st.markdown(
-            '<div class="section-title">'
-            '🥇 Top Candidates'
-            '</div>',
-            unsafe_allow_html=True
-        )
-
-
-        number_to_display = min(
-            10,
-            len(results)
-        )
-
-
-        for position in range(
-            number_to_display
-        ):
-
-            candidate = results.iloc[position]
-
-
-            # Candidate ID
-
-            candidate_id = candidate.get(
-                "Candidate ID",
-                candidate.get(
-                    "ID",
-                    "Unknown"
-                )
+            except Exception as exc:
+                errors.append(f"{uploaded.name}: {exc}")
+        if errors:
+            st.warning("Some files were skipped:\n" + "\n".join(errors))
+        if candidates:
+            try:
+                results = rank_candidates(job_description, candidates, classifier_name)
+            except Exception as exc:
+                st.error(str(exc))
+                return
+            st.subheader("Top 10 candidates")
+            st.dataframe(results, use_container_width=True, hide_index=True)
+            st.download_button(
+                "Download ranking CSV",
+                results.to_csv(index=False).encode("utf-8"),
+                "top_10_candidates.csv",
+                "text/csv",
             )
 
 
-            # Category
-
-            category = candidate.get(
-                "Predicted Category",
-                candidate.get(
-                    "Category",
-                    "Unknown"
-                )
-            )
-
-
-            # Final score
-
-            final_score = candidate.get(
-                "Final Score",
-                0
-            )
-
-
-            # Skill match
-
-            skill_match = candidate.get(
-                "Skill Match",
-                0
-            )
-
-
-            # Similarity
-
-            similarity = candidate.get(
-                "Similarity Score",
-                0
-            )
-
-
-            # Matched skills
-
-            matched_skills = candidate.get(
-                "Matched Skills",
-                ""
-            )
-
-
-            # Skills
-
-            skills = candidate.get(
-                "Skills",
-                ""
-            )
-
-
-            # ------------------------------------------------
-            # DISPLAY CARD
-            # ------------------------------------------------
-
-            with st.container():
-
-                st.markdown(
-                    '<div class="result-box">',
-                    unsafe_allow_html=True
-                )
-
-
-                st.subheader(
-                    f"#{position + 1} — Candidate {candidate_id}"
-                )
-
-
-                col1, col2, col3, col4 = st.columns(4)
-
-
-                with col1:
-
-                    st.metric(
-                        "Final Score",
-                        f"{float(final_score):.2f}"
-                    )
-
-
-                with col2:
-
-                    st.metric(
-                        "Skill Match",
-                        f"{float(skill_match):.2f}%"
-                    )
-
-
-                with col3:
-
-                    st.metric(
-                        "Similarity",
-                        f"{float(similarity):.2f}"
-                    )
-
-
-                with col4:
-
-                    st.write("**Category**")
-
-                    st.write(
-                        str(category)
-                    )
-
-
-                if matched_skills:
-
-                    st.write(
-                        "**Matched Skills:**"
-                    )
-
-                    st.write(
-                        str(matched_skills)
-                    )
-
-
-                if skills:
-
-                    st.write(
-                        "**Candidate Skills:**"
-                    )
-
-                    st.write(
-                        str(skills)
-                    )
-
-
-                st.markdown(
-                    '</div>',
-                    unsafe_allow_html=True
-                )
-
-
-    # ========================================================
-    # DOWNLOAD RESULTS
-    # ========================================================
-
-    if hasattr(results, "to_csv"):
-
-        csv_data = results.to_csv(
-            index=False
-        ).encode("utf-8")
-
-
-        st.download_button(
-            label="⬇️ Download Ranking Results",
-            data=csv_data,
-            file_name="candidate_ranking_results.csv",
-            mime="text/csv",
-            use_container_width=True
-        )
-
-
-# ============================================================
-# FOOTER
-# ============================================================
-
-st.divider()
-
-st.caption(
-    "Intelligent Resume Skill Extractor | "
-    "NLP & Machine Learning Project"
-)
+if __name__ == "__main__":
+    main()
